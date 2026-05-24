@@ -584,6 +584,24 @@ export function ProductCard({ product, compact = false }) {
           <span className="text-[10px] sm:text-[11px] text-stone-500">({product.reviews_count?.toLocaleString() || '0'})</span>
         </div>
 
+        {/* SHADE SWATCHES — show first 5 shades + "+N more" pill */}
+        {Array.isArray(product.shades) && product.shades.length > 0 && (
+          <div className="flex items-center gap-1.5 mb-2.5" data-testid={`shades-strip-${product.slug}`}>
+            {product.shades.slice(0, 5).map(s => (
+              <span
+                key={s.id}
+                title={s.name}
+                aria-label={s.name}
+                className="w-4 h-4 sm:w-[18px] sm:h-[18px] rounded-full ring-1 ring-stone-200 ring-offset-1 ring-offset-white inline-block"
+                style={{ background: s.hex || '#ccc' }}
+              />
+            ))}
+            {product.shades.length > 5 && (
+              <span className="text-[10px] text-stone-500 font-semibold ml-1">+{product.shades.length - 5}</span>
+            )}
+          </div>
+        )}
+
         {/* CTA ROW — TBL products are NEVER orderable (purely informational pill).
             Only when admin sets the product LIVE (is_to_be_launched=false) can users add to cart. */}
         {product.is_to_be_launched ? (

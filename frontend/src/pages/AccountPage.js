@@ -17,6 +17,176 @@ const TOKEN_KEY = 'cg_auth_token';
 const USER_KEY = 'cg_auth_user';
 
 /**
+ * ProfileTab — editable name + phone + multiple shipping addresses.
+ */
+function ProfileTab({ user, setUser, handleSignout }) {
+  const token = (typeof window !== 'undefined') ? localStorage.getItem(TOKEN_KEY) : null;
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState(user.name || '');
+  const [phone, setPhone] = useState(user.phone || '');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [addresses, setAddresses] = useState(user.addresses || []);
+  const [showAddrForm, setShowAddrForm] = useState(false);
+  const [newAddr, setNewAddr] = useState({ label: 'Home', name: user.name || '', phone: user.phone || '', house_number: '', area: '', pincode: '', state: '', is_default: false });
+
+  const auth = { headers: { Authorization: `Bearer ${token}` } };
+
+  const saveProfile = async () => {
+    setError(''); setSaving(true);
+    try {
+      const r = await axios.patch(`${API}/api/customer/me`, { name, phone }, auth);
+      setUser(r.data.user);
+      try { localStorage.setItem(USER_KEY, JSON.stringify(r.data.user)); } catch {}
+      setEditing(false);
+    } catch (e) {
+      setError(e.response?.data?.detail || 'Failed to update profile');
+    } finally { setSaving(false); }
+  };
+
+  const addAddress = async (e) => {
+    e?.preventDefault();
+    setError('');
+    if (!newAddr.name || !newAddr.phone || !newAddr.pincode || !newAddr.house_number) {
+      setError('Please fill all required fields');
+      return;
+    }
+    try {
+      const r = await axios.post(`${API}/api/customer/addresses`, newAddr, auth);
+      setAddresses((prev) => [...prev, r.data.address]);
+      setShowAddrForm(false);
+      setNewAddr({ label: 'Home', name: user.name || '', phone: user.phone || '', house_number: '', area: '', pincode: '', state: '', is_default: false });
+    } catch (e) {
+      setError(e.response?.data?.detail || 'Failed to add address');
+    }
+  };
+
+  const deleteAddress = async (id) => {
+    if (!window.confirm('Delete this address?')) return;
+    try {
+      await axios.delete(`${API}/api/customer/addresses/${id}`, auth);
+      setAddresses((prev) => prev.filter(a => a.id !== id));
+    } catch (e) {
+      setError(e.response?.data?.detail || 'Failed to delete');
+    }
+  };
+
+  return (
+    <div className="max-w-2xl mx-auto px-4 sm:px-6 mt-4 relative space-y-4" data-testid="account-profile-tab">
+      {/* Profile basics */}
+      <div className="bg-white rounded-3xl ring-1 ring-stone-200 shadow-sm p-5">
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="font-heading text-base font-black text-stone-900 flex items-center gap-2">
+            <User size={16} className="text-emerald-700" /> Profile
+          </h2>
+          {!editing && (
+            <button onClick={() => setEditing(true)} className="text-xs font-bold text-emerald-700 hover:text-emerald-900" data-testid="profile-edit-btn">Edit</button>
+          )}
+        </div>
+        {!editing ? (
+          <div className="space-y-3 text-sm">
+            <div className="flex items-start gap-3 p-3 bg-stone-50 rounded-xl">
+              <Mail size={16} className="text-stone-400 mt-0.5" />
+              <div className="flex-1 min-w-0">
+                <p className="text-[10px] font-bold uppercase tracking-wide text-stone-400 mb-0.5">Email</p>
+                <p className="font-semibold text-stone-900 truncate">{user.email}</p>
+              </div>
+            </div>
+            <div className="flex items-start gap-3 p-3 bg-stone-50 rounded-xl">
+              <User size={16} className="text-stone-400 mt-0.5" />
+              <div className="flex-1 min-w-0">
+                <p className="text-[10px] font-bold uppercase tracking-wide text-stone-400 mb-0.5">Name</p>
+                <p className="font-semibold text-stone-900">{user.name || <span className="text-stone-400">Not set</span>}</p>
+              </div>
+            </div>
+            <div className="flex items-start gap-3 p-3 bg-stone-50 rounded-xl">
+              <Box size={16} className="text-stone-400 mt-0.5" />
+              <div className="flex-1 min-w-0">
+                <p className="text-[10px] font-bold uppercase tracking-wide text-stone-400 mb-0.5">Phone</p>
+                <p className="font-semibold text-stone-900">{user.phone ? `+91 ${user.phone}` : <span className="text-stone-400">Not set</span>}</p>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-3 text-sm">
+            <div>
+              <label className="block text-[10px] font-bold uppercase tracking-wide text-stone-500 mb-1">Name</label>
+              <input value={name} onChange={(e) => setName(e.target.value)} className="w-full px-3 py-2.5 rounded-xl ring-1 ring-stone-200 focus:ring-2 focus:ring-emerald-500 outline-none" data-testid="profile-name-input" />
+            </div>
+            <div>
+              <label className="block text-[10px] font-bold uppercase tracking-wide text-stone-500 mb-1">Phone (10 digits)</label>
+              <input value={phone} onChange={(e) => setPhone(e.target.value.replace(/\D/g, '').slice(0, 10))} maxLength={10} className="w-full px-3 py-2.5 rounded-xl ring-1 ring-stone-200 focus:ring-2 focus:ring-emerald-500 outline-none" data-testid="profile-phone-input" />
+            </div>
+            {error && <p className="text-xs text-red-600">{error}</p>}
+            <div className="flex gap-2">
+              <button onClick={saveProfile} disabled={saving} className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2.5 rounded-xl text-sm disabled:opacity-60" data-testid="profile-save-btn">{saving ? 'Saving…' : 'Save'}</button>
+              <button onClick={() => { setEditing(false); setError(''); setName(user.name || ''); setPhone(user.phone || ''); }} className="flex-1 bg-stone-100 hover:bg-stone-200 text-stone-700 font-bold py-2.5 rounded-xl text-sm">Cancel</button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Saved addresses */}
+      <div className="bg-white rounded-3xl ring-1 ring-stone-200 shadow-sm p-5" data-testid="account-addresses">
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="font-heading text-base font-black text-stone-900 flex items-center gap-2">
+            <MapPin size={16} className="text-emerald-700" /> Saved addresses
+          </h2>
+          <button onClick={() => setShowAddrForm(!showAddrForm)} className="text-xs font-bold text-emerald-700 hover:text-emerald-900" data-testid="address-add-btn">{showAddrForm ? 'Cancel' : '+ Add new'}</button>
+        </div>
+        {showAddrForm && (
+          <form onSubmit={addAddress} className="space-y-2.5 mb-4 p-3 bg-stone-50 rounded-2xl" data-testid="address-form">
+            <div className="grid grid-cols-2 gap-2">
+              <input placeholder="Label (Home/Office)" value={newAddr.label} onChange={(e) => setNewAddr({...newAddr, label: e.target.value})} className="px-3 py-2 rounded-lg ring-1 ring-stone-200 text-sm" />
+              <input placeholder="Recipient name" value={newAddr.name} onChange={(e) => setNewAddr({...newAddr, name: e.target.value})} className="px-3 py-2 rounded-lg ring-1 ring-stone-200 text-sm" required />
+            </div>
+            <input placeholder="Phone (10 digits)" value={newAddr.phone} maxLength={10} onChange={(e) => setNewAddr({...newAddr, phone: e.target.value.replace(/\D/g, '').slice(0,10)})} className="w-full px-3 py-2 rounded-lg ring-1 ring-stone-200 text-sm" required />
+            <input placeholder="House / Building no." value={newAddr.house_number} onChange={(e) => setNewAddr({...newAddr, house_number: e.target.value})} className="w-full px-3 py-2 rounded-lg ring-1 ring-stone-200 text-sm" required />
+            <input placeholder="Area / Street" value={newAddr.area} onChange={(e) => setNewAddr({...newAddr, area: e.target.value})} className="w-full px-3 py-2 rounded-lg ring-1 ring-stone-200 text-sm" />
+            <div className="grid grid-cols-2 gap-2">
+              <input placeholder="Pincode" value={newAddr.pincode} maxLength={6} onChange={(e) => setNewAddr({...newAddr, pincode: e.target.value.replace(/\D/g, '').slice(0,6)})} className="px-3 py-2 rounded-lg ring-1 ring-stone-200 text-sm" required />
+              <input placeholder="State" value={newAddr.state} onChange={(e) => setNewAddr({...newAddr, state: e.target.value})} className="px-3 py-2 rounded-lg ring-1 ring-stone-200 text-sm" />
+            </div>
+            <label className="flex items-center gap-2 text-xs text-stone-600">
+              <input type="checkbox" checked={newAddr.is_default} onChange={(e) => setNewAddr({...newAddr, is_default: e.target.checked})} /> Set as default
+            </label>
+            {error && <p className="text-xs text-red-600">{error}</p>}
+            <button type="submit" className="w-full bg-emerald-600 text-white font-bold py-2 rounded-lg text-sm" data-testid="address-save-btn">Save address</button>
+          </form>
+        )}
+        {addresses.length === 0 ? (
+          <p className="text-xs text-stone-400 text-center py-4">No saved addresses yet. Add one for faster checkout.</p>
+        ) : (
+          <div className="space-y-2">
+            {addresses.map((a) => (
+              <div key={a.id} className="p-3 bg-stone-50 rounded-xl flex items-start justify-between gap-3" data-testid={`address-${a.id}`}>
+                <div className="flex-1 text-sm">
+                  <div className="flex items-center gap-2 mb-0.5">
+                    <span className="font-bold text-stone-900">{a.label || 'Address'}</span>
+                    {a.is_default && <span className="text-[10px] bg-emerald-600 text-white px-1.5 py-0.5 rounded-full font-bold uppercase">Default</span>}
+                  </div>
+                  <p className="text-stone-700">{a.name} · +91 {a.phone}</p>
+                  <p className="text-stone-500 text-xs mt-0.5">{a.house_number}, {a.area}, {a.state} - {a.pincode}</p>
+                </div>
+                <button onClick={() => deleteAddress(a.id)} className="text-xs font-bold text-red-600 hover:text-red-800" data-testid={`address-delete-${a.id}`}>Delete</button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <button
+        onClick={handleSignout}
+        className="w-full bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold py-2.5 rounded-xl text-sm flex items-center justify-center gap-2"
+        data-testid="profile-signout-btn"
+      >
+        <LogOut size={14} /> Sign out
+      </button>
+    </div>
+  );
+}
+
+/**
  * Email-OTP Account page:
  *  Step 1 → enter email, server sends 6-digit OTP to Gmail
  *  Step 2 → enter OTP, server returns session token + user
@@ -424,38 +594,7 @@ export default function AccountPage() {
 
       {/* Profile Tab */}
       {activeTab === 'profile' && (
-        <div className="max-w-2xl mx-auto px-4 sm:px-6 mt-4 relative" data-testid="account-profile-tab">
-          <div className="bg-white rounded-3xl ring-1 ring-stone-200 shadow-sm p-5">
-            <h2 className="font-heading text-base font-black text-stone-900 mb-4 flex items-center gap-2">
-              <User size={16} className="text-emerald-700" /> Profile
-            </h2>
-            <div className="space-y-3 text-sm">
-              <div className="flex items-start gap-3 p-3 bg-stone-50 rounded-xl">
-                <Mail size={16} className="text-stone-400 mt-0.5" />
-                <div className="flex-1 min-w-0">
-                  <p className="text-[10px] font-bold uppercase tracking-wide text-stone-400 mb-0.5">Email</p>
-                  <p className="font-semibold text-stone-900 truncate">{user.email}</p>
-                </div>
-              </div>
-              {user.phone && (
-                <div className="flex items-start gap-3 p-3 bg-stone-50 rounded-xl">
-                  <Box size={16} className="text-stone-400 mt-0.5" />
-                  <div className="flex-1 min-w-0">
-                    <p className="text-[10px] font-bold uppercase tracking-wide text-stone-400 mb-0.5">Phone</p>
-                    <p className="font-semibold text-stone-900">+91 {user.phone}</p>
-                  </div>
-                </div>
-              )}
-              <button
-                onClick={handleSignout}
-                className="w-full mt-3 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold py-2.5 rounded-xl text-sm flex items-center justify-center gap-2"
-                data-testid="profile-signout-btn"
-              >
-                <LogOut size={14} /> Sign out
-              </button>
-            </div>
-          </div>
-        </div>
+        <ProfileTab user={user} setUser={setUser} handleSignout={handleSignout} />
       )}
 
       {/* Orders (default tab) */}
@@ -531,6 +670,51 @@ export default function AccountPage() {
                         {o.items.map((it) => `${it.name || it.slug}${it.quantity > 1 ? ` ×${it.quantity}` : ''}`).join(' · ')}
                       </p>
                     )}
+
+                    {/* Reorder + Invoice quick actions */}
+                    <div className="mt-2 ml-14 flex items-center gap-3">
+                      {Array.isArray(o.items) && o.items.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            // Reorder: push all line items into the cart and route to /cart
+                            try {
+                              const raw = localStorage.getItem('cg_cart') || '{"items":[]}';
+                              const cart = JSON.parse(raw);
+                              for (const it of o.items) {
+                                const slug = it.slug || it.product_slug;
+                                if (!slug) continue;
+                                const existing = (cart.items || []).find(c => (c.product_slug || c.slug) === slug && (c.shade_id || null) === (it.shade_id || null));
+                                if (existing) existing.quantity = (existing.quantity || 1) + (it.quantity || 1);
+                                else (cart.items = cart.items || []).push({ product_slug: slug, quantity: it.quantity || 1, shade_id: it.shade_id });
+                              }
+                              localStorage.setItem('cg_cart', JSON.stringify(cart));
+                              window.dispatchEvent(new Event('cartUpdated'));
+                              window.location.href = '/cart';
+                            } catch (e) { console.error(e); }
+                          }}
+                          className="text-[11px] font-bold text-emerald-700 hover:text-emerald-900"
+                          data-testid={`account-reorder-${o.order_id}`}
+                        >
+                          Reorder
+                        </button>
+                      )}
+                      <a
+                        href={`${API}/api/admin/orders/${o.order_id}/invoice`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[11px] font-bold text-stone-500 hover:text-stone-700"
+                        data-testid={`account-invoice-${o.order_id}`}
+                        onClick={(e) => {
+                          // The invoice endpoint requires admin token; for customers, open the printable
+                          // route on the success page instead.
+                          e.preventDefault();
+                          window.open(`/order-success/${o.order_id}?print=1`, '_blank');
+                        }}
+                      >
+                        Invoice
+                      </a>
+                    </div>
 
                     {/* Inline tracking details (expanded) */}
                     {expanded && (

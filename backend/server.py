@@ -3182,6 +3182,12 @@ faqs_routes.set_faq_service(_faq_service)
 faqs_routes.set_admin_sessions(admin_sessions)
 app.include_router(faqs_routes.router)
 
+# Admin orders v2 — internal notes, audit log, bulk status, printable invoice (B5)
+from routes import admin_orders_v2 as admin_orders_v2_routes  # noqa: E402
+admin_orders_v2_routes.set_db(db)
+admin_orders_v2_routes.set_admin_sessions(admin_sessions)
+app.include_router(admin_orders_v2_routes.router)
+
 # Share admin_sessions with image_ai routes
 image_ai_routes.set_admin_sessions(admin_sessions)
 image_ai_routes.set_db(db)
@@ -3202,6 +3208,10 @@ app.add_middleware(
 
 # Gzip-compress responses > 1KB → 60-80% smaller payloads, much faster page loads
 app.add_middleware(GZipMiddleware, minimum_size=1024)
+
+# Rate limiting (B8 fix S12) — per-IP + per-endpoint token bucket
+from services.rate_limit import RateLimitMiddleware  # noqa: E402
+app.add_middleware(RateLimitMiddleware)
 
 logging.basicConfig(
     level=logging.INFO,

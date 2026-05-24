@@ -1,0 +1,50 @@
+{
+  "summary": "Backend-only testing of Celesta Glow iteration 10 (B5 admin power pack, B8 rate limiting, B1 shades, customer profile/addresses). Built a single pytest suite of 21 tests targeting localhost:8001. All 21 passed in 0.28s. Tests included CRUD round-trip for admin notes, audit log verification, HTML invoice generation, bulk-status skip counting, customer profile + addresses CRUD via synthetic Mongo-injected session (OTP bypassed), rate-limit triggers on /api/admin/login (5/60s) and /api/orders (10/60s), shade-swatch presence on cosmetics products, and regression checks for amount-mismatch and FAQs.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {
+        "endpoint": "/api/customer/send-otp",
+        "issue": "rate_limit.LIMITS contains keys /api/customer/send-otp, /api/customer/verify-otp but customer-auth router is mounted at /api/auth/* (router prefix is /auth). These limit entries are dead code — real OTP endpoints fall back to DEFAULT_LIMIT (300/60s). Either rename the LIMITS keys to /api/auth/send-otp or change the router prefix. Verified: POST /api/customer/send-otp returns 404, not 429."
+      },
+      {
+        "endpoint": "/api/customer/me /api/customer/addresses",
+        "issue": "Review request spec mentions /api/customer/me + /api/customer/addresses, but the actual mount path is /api/auth/me + /api/auth/addresses. Frontend must use /api/auth/* and the spec should be reconciled. Tests use the real path and all pass."
+      }
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_b5_b8_b1_jan2026.py",
+    "/app/test_reports/pytest/iter10_results.xml"
+  ],
+  "action_items": [
+    "Align rate_limit.LIMITS keys with the actual mounted routes: change /api/customer/send-otp -> /api/auth/send-otp (and verify-otp) so the OTP abuse vector is actually protected by the 3/60s and 5/60s limits.",
+    "Decide canonical path for customer profile/addresses: either rename the router prefix from /auth to /customer or update the iteration spec/frontend to use /api/auth/*. Currently the rate-limit keys, the spec, and the actual mount are three-way inconsistent."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 3331 lines — exceeds the 700-line guideline. Strongly recommend splitting orders, admin-login, and razorpay flows into routes/ modules.",
+    "RateLimitMiddleware uses an in-memory defaultdict — buckets grow unbounded over time (one entry per (ip, route) tuple, never evicted). Fine for low-traffic dev but adds an LRU/TTL cap before production.",
+    "admin_orders_v2._verify accepts X-Admin-Token equal to the raw env password — same as in iteration_9. The same-time-token + hashed-token comparison are both non-constant-time (string == and hashlib.sha256().hexdigest() ==). Use hmac.compare_digest to mitigate timing attacks.",
+    "/api/admin/orders/bulk-status silently skips non-existent order_ids (they are not counted as updated or skipped, only the total reflects them). Consider returning a 'not_found' count for transparency.",
+    "Invoice HTML uses inline f-string substitution of order fields (name, email, address). Untrusted user-supplied content (customer name/email from order doc) is rendered unescaped — minor XSS risk if an admin opens an invoice for a malicious order. Escape with html.escape() before interpolation.",
+    "customer_auth /addresses POST uses {'$push': {'addresses': addr_dict}} with upsert=True — if customer doc doesn't exist this creates an orphan record with only addresses[] and no customer_id. Should fail closed or upsert with full skeleton."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_b5_b8_b1_jan2026.py"
+  ],
+  "success_rate": {
+    "backend": "100%",
+    "frontend": "not tested (backend-only request)"
+  },
+  "test_credentials": "Admin password celestaglow2024 used as documented. Customer session injected directly into customer_sessions/customers collections (synthetic email test_jan2026_<rand>@example.com) and cleaned up in fixture teardown.",
+  "seed_data_creation": "Test inserts and removes one customer + one customer_session per session run. Adds an internal note 'TEST_NOTE auto-test' (and resulting audit-log row) on existing order CG109147 — these persist after the test run (no cleanup). Bulk-status tests change CG109147 status to 'processing'.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Iteration 10 added 21 tests in /app/backend/tests/test_b5_b8_b1_jan2026.py — all pass. Rate-limit tests pollute admin/login and /api/orders buckets for ~60s after a run; if you re-run within that window expect 429s. To bypass, change source IP or wait 60s. Customer profile/addresses live at /api/auth/* not /api/customer/* — do not be misled by older specs. Order CG109147 will accumulate 'TEST_NOTE auto-test' notes on each run; main agent may want to add cleanup.",
+  "rca of the issue": "No bugs blocking acceptance. Two configuration drifts noted: (1) rate_limit.LIMITS keys reference paths that don't exist (/api/customer/*), so OTP endpoints are effectively unprotected by the strict per-route limits — root cause is that the customer-auth router was mounted with prefix /auth but the rate-limit config was authored against an assumed /customer prefix. Fix: rename LIMITS keys or remount router. (2) Review-request paths /api/customer/* do not exist; same root cause."
+}
