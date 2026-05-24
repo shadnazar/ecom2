@@ -11,6 +11,7 @@ import {
 import { useOrderNotifications } from '../../utils/orderNotifications';
 import { getAdminToken, clearAdminToken } from '../../utils/adminAuth';
 import DailyOrdersPanel from '../../components/admin/DailyOrdersPanel';
+import DashboardSummaryPanel from '../../components/admin/DashboardSummaryPanel';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -409,6 +410,9 @@ function AdminDashboard() {
 
           {/* Daily Orders / Revenue panel — top of dashboard */}
           <DailyOrdersPanel />
+
+          {/* NEW: 4-KPI top row + action items + 30d chart + activity feed */}
+          <DashboardSummaryPanel />
 
           {/* Tab Navigation */}
           <div className="flex gap-2 mb-6 overflow-x-auto pb-2">

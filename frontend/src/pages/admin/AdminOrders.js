@@ -23,8 +23,46 @@ function AdminOrders() {
   const [newEmail, setNewEmail] = useState('');
   const [exporting, setExporting] = useState(false);
   const [selectedIds, setSelectedIds] = useState([]);
+  const [orderNotes, setOrderNotes] = useState([]);
+  const [orderAudit, setOrderAudit] = useState([]);
+  const [newNote, setNewNote] = useState('');
+  const [notesLoading, setNotesLoading] = useState(false);
   const navigate = useNavigate();
   const adminToken = getAdminToken();
+
+  // Load notes + audit when order detail opens
+  useEffect(() => {
+    if (!selectedOrder) { setOrderNotes([]); setOrderAudit([]); return; }
+    const oid = selectedOrder.order_id;
+    setNotesLoading(true);
+    Promise.all([
+      axios.get(`${API}/admin/orders/${oid}/notes`, { headers: { 'X-Admin-Token': adminToken } }).then(r => r.data?.notes || []).catch(() => []),
+      axios.get(`${API}/admin/orders/${oid}/audit-log`, { headers: { 'X-Admin-Token': adminToken } }).then(r => r.data?.events || []).catch(() => []),
+    ]).then(([n, a]) => { setOrderNotes(n); setOrderAudit(a); setNotesLoading(false); });
+  }, [selectedOrder, adminToken]);
+
+  const addOrderNote = async () => {
+    if (!newNote.trim() || !selectedOrder) return;
+    try {
+      const r = await axios.post(`${API}/admin/orders/${selectedOrder.order_id}/notes`,
+        { note: newNote.trim(), author: 'admin' },
+        { headers: { 'X-Admin-Token': adminToken } }
+      );
+      setOrderNotes((prev) => [...prev, r.data.note]);
+      setNewNote('');
+    } catch (e) { alert('Failed to add note'); }
+  };
+
+  const openInvoice = (orderId) => {
+    // Backend invoice route requires X-Admin-Token header — fetch + display in a new window.
+    fetch(`${API}/admin/orders/${orderId}/invoice`, { headers: { 'X-Admin-Token': adminToken } })
+      .then(r => r.text())
+      .then(html => {
+        const w = window.open('', '_blank');
+        if (w) { w.document.write(html); w.document.close(); }
+      })
+      .catch(() => alert('Failed to open invoice'));
+  };
 
   useEffect(() => {
     if (!adminToken) return;
@@ -609,6 +647,13 @@ function AdminOrders() {
               <div className="p-4 bg-gradient-to-r from-blue-50 to-green-50 rounded-xl">
                 <p className="text-gray-700 font-medium mb-3">Update Status:</p>
                 <div className="flex flex-wrap gap-2">
+                  <button
+                    onClick={() => openInvoice(selectedOrder.order_id)}
+                    className="flex items-center gap-2 px-4 py-2 bg-stone-700 text-white rounded-lg font-medium hover:bg-stone-800 transition-colors"
+                    data-testid="admin-print-invoice-btn"
+                  >
+                    🧾 Print Invoice
+                  </button>
                   {selectedOrder.status !== 'shipped' && selectedOrder.status !== 'delivered' && (
                     <button
                       onClick={() => updateOrderStatus(selectedOrder.order_id, 'shipped')}
@@ -651,7 +696,63 @@ function AdminOrders() {
                   </p>
                 )}
               </div>
-              
+
+              {/* Internal Notes (admin-only, audit-tracked) */}
+              <div className="p-4 bg-amber-50/60 ring-1 ring-amber-100 rounded-xl" data-testid="admin-notes-block">
+                <p className="text-gray-800 font-semibold text-sm mb-2 flex items-center gap-2">📝 Internal Notes <span className="text-[10px] font-normal text-stone-500">(visible to staff only)</span></p>
+                {notesLoading ? (
+                  <p className="text-xs text-stone-400">Loading…</p>
+                ) : orderNotes.length === 0 ? (
+                  <p className="text-xs text-stone-400 italic mb-3">No notes yet.</p>
+                ) : (
+                  <ul className="space-y-2 mb-3" data-testid="admin-notes-list">
+                    {orderNotes.map((n, idx) => (
+                      <li key={idx} className="bg-white rounded-lg p-2.5 text-xs text-stone-700 ring-1 ring-stone-100" data-testid={`admin-note-${idx}`}>
+                        <p>{n.note}</p>
+                        <p className="text-[10px] text-stone-400 mt-1">{n.author || 'admin'} · {n.created_at ? new Date(n.created_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''}</p>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <div className="flex gap-2">
+                  <input
+                    type="text" value={newNote}
+                    onChange={(e) => setNewNote(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && (addOrderNote(), e.preventDefault())}
+                    placeholder="Add an internal note (RTO reason, WhatsApp follow-up, etc.)"
+                    className="flex-1 px-3 py-2 text-xs rounded-lg ring-1 ring-stone-200 focus:ring-2 focus:ring-amber-500 outline-none"
+                    data-testid="admin-note-input"
+                  />
+                  <button onClick={addOrderNote} disabled={!newNote.trim()} className="px-3 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 disabled:bg-stone-300 text-white text-xs font-bold" data-testid="admin-note-add-btn">
+                    Add
+                  </button>
+                </div>
+              </div>
+
+              {/* Audit Log (admin events history) */}
+              <details className="p-4 bg-stone-50 rounded-xl" data-testid="admin-audit-block">
+                <summary className="text-gray-800 font-semibold text-sm cursor-pointer flex items-center gap-2 select-none">
+                  📜 Audit Log <span className="text-[10px] font-normal text-stone-500">({orderAudit.length} event{orderAudit.length !== 1 ? 's' : ''})</span>
+                </summary>
+                {orderAudit.length === 0 ? (
+                  <p className="text-xs text-stone-400 italic mt-2">No events recorded.</p>
+                ) : (
+                  <ol className="mt-2 space-y-1.5 max-h-48 overflow-y-auto pr-2" data-testid="admin-audit-list">
+                    {orderAudit.map((ev, idx) => (
+                      <li key={idx} className="text-[11px] text-stone-600 flex items-start gap-2 border-b border-stone-100 pb-1.5 last:border-b-0">
+                        <span className="font-bold text-stone-500 whitespace-nowrap">{ev.created_at ? new Date(ev.created_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—'}</span>
+                        <span>
+                          <span className="font-bold text-stone-700">{ev.event}</span>
+                          {ev.old_status && <span> · {ev.old_status} → {ev.new_status}</span>}
+                          {ev.note && <span> · "{ev.note.slice(0, 60)}{ev.note.length > 60 ? '…' : ''}"</span>}
+                          {ev.author && <span className="text-stone-400"> by {ev.author}</span>}
+                        </span>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </details>
+
               <div className="p-4 bg-gray-50 rounded-xl">
                 <p className="text-gray-600 mb-2">Customer</p>
                 <p className="font-semibold">{selectedOrder.name}</p>

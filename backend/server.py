@@ -3188,6 +3188,18 @@ admin_orders_v2_routes.set_db(db)
 admin_orders_v2_routes.set_admin_sessions(admin_sessions)
 app.include_router(admin_orders_v2_routes.router)
 
+# Admin shades — AI color lookup + swatch image upload
+from routes import admin_shades as admin_shades_routes  # noqa: E402
+admin_shades_routes.set_db(db)
+admin_shades_routes.set_admin_sessions(admin_sessions)
+app.include_router(admin_shades_routes.router)
+
+# Admin dashboard summary widgets
+from routes import admin_dashboard as admin_dashboard_routes  # noqa: E402
+admin_dashboard_routes.set_db(db)
+admin_dashboard_routes.set_admin_sessions(admin_sessions)
+app.include_router(admin_dashboard_routes.router)
+
 # Share admin_sessions with image_ai routes
 image_ai_routes.set_admin_sessions(admin_sessions)
 image_ai_routes.set_db(db)
