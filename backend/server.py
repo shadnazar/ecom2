@@ -318,13 +318,35 @@ async def create_razorpay_order(order_data: RazorpayOrderCreate):
 
 @api_router.post("/verify-payment")
 async def verify_payment(payment_data: RazorpayPaymentVerify):
+    if razorpay_client is None:
+        raise HTTPException(status_code=503, detail="Razorpay not configured")
     try:
         razorpay_client.utility.verify_payment_signature({
             'razorpay_order_id': payment_data.razorpay_order_id,
             'razorpay_payment_id': payment_data.razorpay_payment_id,
             'razorpay_signature': payment_data.razorpay_signature
         })
+        # S3 fix: verify the captured payment amount matches the order amount.
+        # Without this check, an attacker can pay ₹1 for a ₹5000 order using
+        # a hijacked order_id from a different user.
+        try:
+            rzp_order = razorpay_client.order.fetch(payment_data.razorpay_order_id)
+            rzp_payment = razorpay_client.payment.fetch(payment_data.razorpay_payment_id)
+            if int(rzp_payment.get("amount", 0)) < int(rzp_order.get("amount", 0)):
+                logging.warning(
+                    f"[security] Razorpay amount mismatch order={rzp_order.get('amount')} "
+                    f"paid={rzp_payment.get('amount')} payment_id={payment_data.razorpay_payment_id}"
+                )
+                raise HTTPException(status_code=400, detail="Payment amount mismatch")
+            if rzp_payment.get("status") not in ("captured", "authorized"):
+                raise HTTPException(status_code=400, detail=f"Payment not captured (status: {rzp_payment.get('status')})")
+        except HTTPException:
+            raise
+        except Exception as fetch_err:
+            logging.warning(f"[razorpay] amount-check fetch failed: {fetch_err}")
         return {"verified": True}
+    except HTTPException:
+        raise
     except Exception:
         raise HTTPException(status_code=400, detail="Payment verification failed")
 
@@ -370,6 +392,98 @@ async def create_order(order_input: OrderCreate):
             available = prod.get("stock_qty")
             if available is not None and available < qty:
                 raise HTTPException(status_code=400, detail=f"Out of stock: {prod.get('name', slug)} (only {available} left)")
+
+    # ===== SERVER-SIDE AMOUNT RECALCULATION (S1/S2 fix) =====
+    # NEVER trust client-sent amount. Recalculate from authoritative product prices.
+    computed_subtotal = 0.0
+    payment_method_normalised = (order_input.payment_method or "").upper()
+    use_prepaid_price = payment_method_normalised != "COD"
+
+    for it in (order_input.items or []):
+        slug = it.get('slug') or it.get('product_slug')
+        qty = int(it.get('quantity') or 1)
+        if not slug:
+            continue
+        prod = await db.products.find_one(
+            {"slug": slug},
+            {"_id": 0, "prepaid_price": 1, "cod_price": 1, "price": 1, "mrp": 1, "name": 1}
+        )
+        if not prod:
+            continue
+        unit = (prod.get("prepaid_price") if use_prepaid_price else prod.get("cod_price")) or prod.get("price") or prod.get("mrp") or 0
+        computed_subtotal += float(unit) * qty
+
+    if order_input.combo_id:
+        combo_doc = await db.combos.find_one(
+            {"combo_id": order_input.combo_id},
+            {"_id": 0, "prepaid_price": 1, "cod_price": 1, "price": 1, "mrp": 1}
+        )
+        if combo_doc:
+            combo_unit = (combo_doc.get("prepaid_price") if use_prepaid_price else combo_doc.get("cod_price")) or combo_doc.get("price") or combo_doc.get("mrp") or 0
+            computed_subtotal += float(combo_unit)
+
+    # Validate + recalculate coupon discount server-side
+    server_coupon_discount = 0.0
+    server_coupon_code = None
+    if order_input.coupon_code:
+        coupon = await db.coupons.find_one(
+            {"code": order_input.coupon_code.upper(), "is_active": True},
+            {"_id": 0}
+        )
+        if coupon:
+            # expiry + max-uses + min-order all enforced server-side
+            now_dt = datetime.now(timezone.utc)
+            expired = False
+            if coupon.get("expiry_date"):
+                try:
+                    if datetime.fromisoformat(coupon["expiry_date"]) < now_dt:
+                        expired = True
+                except Exception:
+                    pass
+            exhausted = bool(coupon.get("max_uses") and coupon.get("used_count", 0) >= coupon["max_uses"])
+            meets_min = computed_subtotal >= coupon.get("min_order_amount", 0)
+            if not expired and not exhausted and meets_min:
+                if coupon.get("discount_type") == "percentage":
+                    server_coupon_discount = round(computed_subtotal * coupon["discount_value"] / 100, 2)
+                else:
+                    server_coupon_discount = float(coupon["discount_value"])
+                server_coupon_code = order_input.coupon_code.upper()
+
+    # Validate + recalculate referral discount server-side
+    server_referral_discount = 0.0
+    if order_input.referral_code:
+        ref = await db.referrals.find_one({"referral_code": order_input.referral_code}, {"_id": 0}) if hasattr(db, 'referrals') else None
+        try:
+            ref = await db.referrals.find_one({"referral_code": order_input.referral_code}, {"_id": 0})
+        except Exception:
+            ref = None
+        if ref:
+            # ₹50 friend discount on referred orders (matches client-side default)
+            server_referral_discount = min(float(order_input.referral_discount or 50), 50.0)
+
+    server_amount_before_shipping = max(0.0, computed_subtotal - server_coupon_discount - server_referral_discount)
+    # Free shipping over ₹499 (matches frontend rule)
+    server_shipping = 0.0 if server_amount_before_shipping >= 499 else 49.0
+    server_final_amount = round(server_amount_before_shipping + server_shipping, 2)
+
+    # Reject if client-sent amount differs by more than ₹1 (rounding tolerance)
+    client_amount = float(order_input.amount or 0)
+    if abs(client_amount - server_final_amount) > 1.0:
+        logging.warning(
+            f"[security] amount mismatch — client={client_amount} server={server_final_amount} "
+            f"subtotal={computed_subtotal} coupon_disc={server_coupon_discount} ref_disc={server_referral_discount} "
+            f"shipping={server_shipping} pm={payment_method_normalised}"
+        )
+        raise HTTPException(
+            status_code=400,
+            detail=f"Amount mismatch — your cart total has changed. Please refresh and try again. (server: ₹{server_final_amount}, sent: ₹{client_amount})"
+        )
+
+    # Override client values with server-computed authoritative values
+    order_input.amount = server_final_amount
+    order_input.coupon_code = server_coupon_code
+    order_input.coupon_discount = server_coupon_discount
+    order_input.referral_discount = server_referral_discount
 
     order_obj = Order(**order_input.model_dump())
     

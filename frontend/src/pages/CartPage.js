@@ -264,6 +264,20 @@ function CartPage() {
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
           <div className="lg:col-span-2 space-y-3">
+            {/* Stock warnings banner (CT-2 fix) */}
+            {Array.isArray(cartData.stock_warnings) && cartData.stock_warnings.length > 0 && (
+              <div className="bg-amber-50 ring-1 ring-amber-200 rounded-2xl p-4" data-testid="cart-stock-warnings">
+                <p className="text-xs font-bold text-amber-900 uppercase tracking-wider mb-2">⚠ Stock alert</p>
+                <ul className="text-sm text-amber-800 space-y-1">
+                  {cartData.stock_warnings.map((w, wi) => (
+                    <li key={wi} data-testid={`cart-stock-warning-${wi}`}>
+                      {w.message || `${w.name || w.slug}: ${w.available != null ? `only ${w.available} left` : 'limited stock'}`}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
             {/* Items */}
             {cartData.items.map((item, index) => (
               <div key={index} className="bg-white rounded-2xl p-4 border border-gray-100 shadow-sm flex gap-3.5" data-testid={`cart-item-${index}`}>

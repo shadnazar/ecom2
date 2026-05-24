@@ -1,0 +1,38 @@
+{
+  "summary": "Celesta Glow iter9 backend security + niche FAQ verification — all 17 tests passed (100%). Verified: server-side amount recalculation rejects tampered amounts (₹99999 vs server ₹1099 -> 400 'Amount mismatch'), accepts correct COD (₹1099) and prepaid (₹999) amounts, server-side coupon validation ignores invalid coupon codes (mismatch attempt rejected, correct full-amount with bad code accepted with coupon cleared), server-side referral validation ignores fake referral codes, /api/verify-payment + /api/create-razorpay-order both return 503 when Razorpay is unconfigured, /api/faqs/{skincare|cosmetics|anti-aging} return detailed FAQs (8-10 with >=100 char answers; anti-aging returns 6 fallback FAQs which is below the requested 9-10), and /api/faqs/{niche}/refresh requires X-Admin-Token (401 without, 401 with invalid). Existing endpoints unchanged: /api/products (27 products, anti-aging-serum present), /api/cart/validate, /api/admin/orders (401 without auth, 200 with admin token).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "/api/faqs/anti-aging", "issue": "Fallback set only contains 6 FAQs (FALLBACK['anti-aging'] in services/faq_generator.py). The AI prompt asks for 9 and the request spec mentions 9-10 — when AI is unavailable or returns <4 items, the anti-aging niche shows only 6 FAQs vs skincare/cosmetics which have 10. Consider expanding the anti-aging fallback list to 9-10 entries to match the other niches."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_celesta_security_iter9.py",
+    "/app/test_reports/pytest/iter9_results.xml"
+  ],
+  "action_items": [
+    "Optional: Expand FALLBACK['anti-aging'] in /app/backend/services/faq_generator.py from 6 to 9-10 entries so the niche matches the spec's 9-10 FAQ count even when AI is unavailable."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 3321 lines — exceeds the 700-line guideline; consider splitting orders/admin/referrals into their own routers.",
+    "create_order(): the referral fixture in lines 455-459 calls db.referrals.find_one twice (once guarded by hasattr, once in try/except). The first call is dead-code-equivalent because hasattr(db, 'referrals') is always true on Motor; safe to remove.",
+    "faqs.py refresh endpoint accepts the raw env-seed ADMIN_PASSWORD directly (line 47) AND a SHA-256 match (line 49). This bypasses the 'active admin password' logic enforced elsewhere (services.admin_auth.is_admin_password) — if an admin later rotates the password via admin_settings, the env-seed value will still grant FAQ refresh. Recommend reusing verify_admin / is_admin_password instead of duplicating auth logic here.",
+    "verify_payment: the inner try/except (lines 343-346) silently swallows fetch failures with only a warning log — a malicious request with a forged signature that passes utility.verify_payment_signature but whose fetch fails would still return verified:True. Razorpay isn't configured in this env so the path doesn't fire, but in prod the amount-mismatch guard should be hard-fail, not best-effort.",
+    "create_order line 462: server_referral_discount uses min(client_value, 50) which still trusts client to lower the discount; safer to hard-code 50 or pull from referral record."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_celesta_security_iter9.py"
+  ],
+  "success_rate": {"backend": "100%", "frontend": "n/a (backend-only request)"},
+  "test_credentials": "Admin password: celestaglow2024 (works via POST /api/admin/login returning token; token then used in X-Admin-Token header).",
+  "seed_data_creation": "No new seed data created. Tests use existing seeded product anti-aging-serum (cod_price=1099, prepaid_price=999). 2 real orders inserted into db.orders with TEST_Customer name during accept-correct-amount tests — main agent may want to clean these with db.orders.delete_many({'name': 'TEST_Customer'}).",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Backend test file /app/backend/tests/test_celesta_security_iter9.py covers all the security hardening + FAQ scenarios for iter9. Razorpay is intentionally NOT configured — 503 is the expected/correct path. EMERGENT_LLM_KEY is present so /api/faqs/* may hit AI on first call (~10-30s) and is cached for 7 days in db.faq_cache; subsequent calls are fast. Admin login token expires in 24h.",
+  "rca of the issue": "N/A — no failing tests in this iteration."
+}
