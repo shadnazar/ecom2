@@ -3060,6 +3060,14 @@ from routes import routines as routines_routes  # noqa: E402
 routines_routes.set_db(db)
 app.include_router(routines_routes.router, prefix="/api")
 
+# AI-generated FAQs per niche (skincare / cosmetics / anti-aging)
+from routes import faqs as faqs_routes  # noqa: E402
+from services.faq_generator import FAQGenerator  # noqa: E402
+_faq_service = FAQGenerator(db)
+faqs_routes.set_faq_service(_faq_service)
+faqs_routes.set_admin_sessions(admin_sessions)
+app.include_router(faqs_routes.router)
+
 # Share admin_sessions with image_ai routes
 image_ai_routes.set_admin_sessions(admin_sessions)
 image_ai_routes.set_db(db)
